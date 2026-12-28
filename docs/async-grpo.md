@@ -48,6 +48,7 @@ CUDA_VISIBLE_DEVICES=1 VLLM_SERVER_DEV_MODE=1 vllm serve dnotitia/Qwen3-0.6B \
   --logprobs-mode processed_logprobs \
   --weight-transfer-config '{"backend":"nccl"}' \
   --dtype bfloat16 \
+  --gpu-memory-utilization 0.9 \
   --max-model-len 16384
 ```
 
@@ -65,7 +66,7 @@ To avoid this, pin the KV cache size explicitly, which bypasses profiling:
 --kv-cache-memory-bytes 34359738368
 ```
 
-If the GPU is shared, also reduce `--gpu-memory-utilization`, because vLLM checks available memory against this value before loading the model.
+Keep `--gpu-memory-utilization 0.9`: since vLLM 0.34 the default is 1.0, which leaves no room for the weight-transfer buffers, and the first weight sync runs out of memory. If the GPU is shared, reduce it further, because vLLM checks available memory against this value before loading the model.
 
 ### Completion length must fit the server context
 
@@ -232,6 +233,7 @@ CUDA_VISIBLE_DEVICES=1 VLLM_SERVER_DEV_MODE=1 vllm serve dnotitia/Qwen3-0.6B \
   --logprobs-mode processed_logprobs \
   --weight-transfer-config '{"backend":"nccl"}' \
   --dtype bfloat16 \
+  --gpu-memory-utilization 0.9 \
   --max-model-len 16384
 
 # Terminal 2: one-process training

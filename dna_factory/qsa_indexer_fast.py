@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 
 # transformers versions whose Qwen4ExpTextQSAIndexer testcase/test_qsa_indexer_fast.py checked this patch against.
 # Add a version here after running those tests on it.
-VALIDATED_TRANSFORMERS = ("5.22.1",)
+VALIDATED_TRANSFORMERS = ("5.25.1",)
 
 _ORIG = {}
 
@@ -124,7 +124,7 @@ def _select_blocks(
 
 
 def _fast_forward(
-    self, hidden_states, position_embeddings, attention_mask, past_key_values
+    self, hidden_states, position_embeddings, attention_mask, cache, **kwargs
 ):
     from transformers.models.qwen4_exp import modeling_qwen4_exp as m
 
@@ -142,7 +142,7 @@ def _fast_forward(
                 "deadlocks under ZeRO-3. Train with packing: false."
             )
         return _ORIG["forward"](
-            self, hidden_states, position_embeddings, attention_mask, past_key_values
+            self, hidden_states, position_embeddings, attention_mask, cache, **kwargs
         )
 
     # Same projections as upstream; the cos/sin cover every key, the queries are the last seq_length of them.
@@ -164,16 +164,13 @@ def _fast_forward(
     q, raw_keys = q.reshape(*hidden_shape), token_k.reshape(*hidden_shape).squeeze(2)
     q = self.q_layernorm(q)
     q = m.apply_rotary_pos_emb(q, cos=current_cos, sin=current_sin, unsqueeze_dim=2)
-    if past_key_values is not None:
-        raw_keys = past_key_values.update_indexer(raw_keys, self.layer_idx)
+    if cache is not None:
+        raw_keys = cache.update_indexer(raw_keys, self.layer_idx)
 
-    selected = _select_blocks(
+    # Boolean for float (eager) masks too: the caller combines it with the attention mask.
+    return _select_blocks(
         self, m, q, raw_keys, full_cos, full_sin, visible, *prefixes
     ).unsqueeze(1)
-    if attention_mask.is_floating_point():
-        min_dtype = torch.finfo(attention_mask.dtype).min
-        selected = torch.where(selected, attention_mask.new_zeros(()), min_dtype)
-    return selected
 
 
 def enable():

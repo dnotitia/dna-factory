@@ -50,6 +50,7 @@ _COMPLETION_KEYS = (
     "old_per_token_logps",
     "ref_per_token_logps",
     "sampling_per_token_logps",
+    "sampling_mask",
     "importance_sampling_ratio",
 )
 # Keys whose second axis is neither the prompt nor the completion — image patches, or a mask
@@ -265,14 +266,26 @@ def take_rows(batch: dict[str, Any], idx: torch.Tensor) -> dict[str, Any]:
     return out
 
 
-def concat_chunks(chunks: list[dict[str, Any]]) -> dict[str, Any]:
+def concat_chunks(
+    chunks: list[dict[str, Any]], pad_token_id: int = 0
+) -> dict[str, Any]:
     """Undo `split_tensor_dict` for a run of consecutive chunks.
 
-    No padding is needed, unlike `concat_batches`: these chunks came from one split of one already
-    padded batch, so every row-indexed tensor shares its width. Scalars are per-batch values that
-    the split copied into every chunk (`num_items_in_batch` is the one that matters), so the first
-    chunk's copy is the batch's value and is carried through unchanged.
+    Prompt tensors share their width, but TRL (>= 1.20) trims each chunk's completion padding to its
+    own longest completion, so completion tensors are first right-padded back to a common width.
+    Scalars are per-batch values that the split copied into every chunk (`num_items_in_batch` is the
+    one that matters), so the first chunk's copy is the batch's value and is carried through unchanged.
     """
+    width = max(c["completion_mask"].shape[1] for c in chunks)
+    chunks = [
+        {
+            k: _pad_to(v, width, pad_token_id if k == "completion_ids" else 0, False)
+            if k in _COMPLETION_KEYS and isinstance(v, torch.Tensor) and v.dim() >= 2
+            else v
+            for k, v in c.items()
+        }
+        for c in chunks
+    ]
     out: dict[str, Any] = {}
     first = chunks[0]
     n = first["advantages"].shape[0]
@@ -284,6 +297,26 @@ def concat_chunks(chunks: list[dict[str, Any]]) -> dict[str, Any]:
         else:
             out[key] = val
     return out
+
+
+def trim_completions(
+    batch: dict[str, Any], pad_to_multiple_of: int | None = None
+) -> dict[str, Any]:
+    """Drop the trailing completion columns that are padding in every row, as TRL does per chunk."""
+    cm = batch["completion_mask"]
+    used = cm.any(dim=0).nonzero()
+    length = int(used[-1]) + 1 if len(used) else 1
+    if pad_to_multiple_of:
+        length = -(-length // pad_to_multiple_of) * pad_to_multiple_of
+    return {
+        k: v[:, :length]
+        if k in _COMPLETION_KEYS
+        and isinstance(v, torch.Tensor)
+        and v.dim() >= 2
+        and v.shape[1] == cm.shape[1]
+        else v
+        for k, v in batch.items()
+    }
 
 
 def split_rows(
@@ -631,11 +664,15 @@ class DynamicSamplingMixin:
             dead = torch.cat([f.reshape(-1) for f in flags])
             if bool(dead.all()) or not bool(dead.any()):
                 continue  # already uniform; nothing to gain
+            # Stable, so each part keeps TRL's order by completion length and the trim stays effective.
             order = torch.argsort(dead.int(), descending=True, stable=True)
-            merged = concat_chunks(window)
+            merged = concat_chunks(window, self.processing_class.pad_token_id or 0)
             rows = merged["advantages"].shape[0]
             regrouped = take_rows(merged, order.to(merged["advantages"].device))
-            buf[start : start + ga] = split_rows(regrouped, ga, rows // ga)
+            buf[start : start + ga] = [
+                trim_completions(chunk, self.pad_to_multiple_of)
+                for chunk in split_rows(regrouped, ga, rows // ga)
+            ]
             moved = True
         return moved
 

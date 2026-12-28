@@ -254,3 +254,25 @@ def test_enable_patches_and_warns_only_on_an_unvalidated_version(
     assert m.Qwen4ExpTextQSAIndexer.forward is qsa_indexer_fast._fast_forward
     assert qsa_indexer_fast._ORIG["forward"] is upstream
     assert ("VALIDATED_TRANSFORMERS" in caplog.text) is not validated
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+def test_patched_forward_accepts_the_extra_kwargs_of_the_attention_layer(
+    fallback, monkeypatch
+):
+    # The attention layer calls indexer(hidden, rope, mask, cache, **kwargs).
+    indexer = _indexer()
+    seq_length = 40
+    hidden = torch.randn(1, seq_length, 64)
+    mask = (
+        _document_mask([15], seq_length)
+        if fallback
+        else _padded_mask((seq_length,), seq_length)
+    )
+    args = (hidden, _rope(1, seq_length), mask, None)
+    with torch.no_grad():
+        ref = indexer(*args)
+        _fresh_enable(monkeypatch, validated=True)
+        qsa_indexer_fast.enable()
+        out = indexer(*args, use_cache=False)
+    assert torch.equal(out, ref)

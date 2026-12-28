@@ -18,7 +18,7 @@ from the checkpoint's shards; the other processes wait on a file lock. Then:
 The memmap is only fast while the file is in the page cache: rows are random small reads, so when the
 pages are evicted, every step waits on storage. Put the table on /dev/shm (RAM, never evicted); on first use the file is also prefetched
 with posix_fadvise(WILLNEED) as a best effort.
-Written against transformers 5.22 (Qwen4ExpTextNGramEmbedding); the __init__ below mirrors upstream's
+Written against transformers 5.25 (Qwen4ExpTextNGramEmbedding); the __init__ below mirrors upstream's
 minus the embedding, and forward reuses upstream's by swapping in a lookup shim.
 """
 
@@ -234,10 +234,10 @@ def _materialize_id_buffers(module, m, device):
 
 
 def _patched_forward(orig_forward, m):
-    def forward(self, input_ids, past_key_values):
+    def forward(self, input_ids, cache, **kwargs):
         _materialize_id_buffers(self, m, input_ids.device)
         # Upstream sends the ids to ngram_embedding.weight.device (CPU) and moves the rows back to theirs.
-        return orig_forward(self, input_ids, past_key_values)
+        return orig_forward(self, input_ids, cache, **kwargs)
 
     return forward
 

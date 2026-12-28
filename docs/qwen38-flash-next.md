@@ -20,12 +20,11 @@ those changes and how to run [configs/SFT/qwen3.8-flash-next-lora.yaml](../confi
 | `qsa_indexer_fast: true` | [dna_factory/qsa_indexer_fast.py](../dna_factory/qsa_indexer_fast.py) vectorizes the QSA indexer across the whole batch whenever every query of a row sees a prefix of the same keys: causal masks with right or left padding, decoding and chunked prefill with a cache, static caches. Masks that give a row's queries different key sets (packing with per-document masks) use upstream's loop, except in training under ZeRO-3, where such a batch stops with an error | Upstream selects blocks in a Python loop over every query token (with a host-syncing `nonzero`): ~78% of a training step. Under ZeRO-3 that loop also deadlocks: it calls `k_layernorm` once per query, so ranks with different lengths issue different all-gathers; the fast path calls it once per forward. The mask is identical to upstream's on every query (up to top-k ties); see [testcase/test_qsa_indexer_fast.py](../testcase/test_qsa_indexer_fast.py) |
 | `ple_host_table: <dir>` | [dna_factory/ple_host_offload.py](../dna_factory/ple_host_offload.py) keeps the 95 GiB PLE n-gram embedding table in a host memmap shared by all processes and gathers rows on the CPU | As a parameter, ZeRO-3 gathers the whole table onto one GPU at load (OOM). The table is then frozen and left out of saved checkpoints, so `use_peft: true` is required (checked at startup) |
 
-`DnotitiaSFTTrainer` also keeps an explicit `gradient_checkpointing_kwargs.use_reentrant: false`. TRL forces it
-to `true` for PEFT + DeepSpeed ZeRO-3 (trl#2514), and with reentrant checkpointing DeepSpeed does not release
+Keep `gradient_checkpointing_kwargs.use_reentrant: false`. With reentrant checkpointing DeepSpeed does not release
 the weights it re-gathers for the backward recompute ([deepspeed#8481](https://github.com/deepspeedai/DeepSpeed/issues/8481)):
 here the frozen MoE experts (4.7 GiB per layer once gathered) pile up from the last layer down and OOM the
-first backward. Non-reentrant checkpointing has no such leak, and the recompute check that motivated TRL's
-override passed on this stack.
+first backward. Non-reentrant checkpointing has no such leak. TRL forces it back to `true` for PEFT + ZeRO-3
+only on DeepSpeed < 0.19.3 (trl#2514), so do not pin DeepSpeed below that.
 
 Point `ple_host_table` at a directory in `/dev/shm` (RAM). If it contains no table, or one built from another
 checkpoint, the first process on the node builds it from the checkpoint shards while the others wait on a lock

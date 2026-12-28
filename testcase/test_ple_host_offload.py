@@ -72,7 +72,8 @@ def test_offloaded_lookup_matches_upstream_embedding(upstream_and_table):
     input_ids[0, 10] = 2  # an EOS resets the n-gram context
     with torch.no_grad():
         expected = upstream(input_ids, None)
-        actual = patched(input_ids, None)
+        # The decoder layer passes the model's extra kwargs through.
+        actual = patched(input_ids, None, use_cache=False)
     assert actual.dtype == expected.dtype and actual.shape == expected.shape
     assert torch.equal(actual, expected)
 

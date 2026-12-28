@@ -1,7 +1,7 @@
 """
 Test cases for the dependency pins in pyproject.toml
 
-`[tool.uv] override-dependencies` re-pins some core packages past a dependent's cap (vllm's transformers cap).
+`[tool.uv] override-dependencies`, when present, re-pins core packages past a dependent's cap.
 An override silently wins over the core pin in `uv lock`, so bumping only the core pin leaves the lock on the
 old version with no error, and an override can silently lift a cap nobody validated. These tests keep the
 overrides in sync with the core pins and limited to the deliberate lifts, without a GPU or network.
@@ -74,8 +74,8 @@ def test_find_override_mismatches_detects_drift():
 
 # Caps of other packages the overrides deliberately lift, as (dependent, package): each was validated by hand and
 # must be dropped once the dependent's cap covers the pin again (test_intentional_lifts_are_still_needed).
-# vllm 0.32.0 caps transformers <5.20.0; transformers 5.22.1 was checked with vllm offline generation (Qwen3-0.6B).
-INTENTIONALLY_LIFTED = {("vllm", "transformers")}
+# Empty: the current pins satisfy every cap, so pyproject.toml has no override.
+INTENTIONALLY_LIFTED = set()
 
 
 def find_overridden_requirements(pyproject, distributions):
