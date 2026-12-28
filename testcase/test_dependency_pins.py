@@ -74,8 +74,9 @@ def test_find_override_mismatches_detects_drift():
 
 # Caps of other packages the overrides deliberately lift, as (dependent, package): each was validated by hand and
 # must be dropped once the dependent's cap covers the pin again (test_intentional_lifts_are_still_needed).
-# Empty: the current pins satisfy every cap, so pyproject.toml has no override.
-INTENTIONALLY_LIFTED = set()
+# vllm 0.35.0 caps transformers <5.26.0; with 5.27.1 every vllm model module was checked to import as it does with
+# 5.25.1. Known breaks (fixed in vllm 0.36): MiniMax-M3 and bidirectional Gemma3, neither used here.
+INTENTIONALLY_LIFTED = {("vllm", "transformers")}
 
 
 def find_overridden_requirements(pyproject, distributions):

@@ -333,10 +333,6 @@ def create_model_kwargs(model_args, training_args, dnotitia_args):
             model_dir = snapshot_download(model_dir, revision=model_args.model_revision)
         # Build the flat table on first use; one process per node performs the build.
         enable_ple_host_offload(ple_host_table, model_dir=model_dir)
-    if getattr(dnotitia_args, "qsa_indexer_fast", False):
-        from dna_factory import qsa_indexer_fast
-
-        qsa_indexer_fast.enable()
 
     return model_kwargs
 

@@ -6,7 +6,9 @@ those changes and how to run [configs/SFT/qwen3.8-flash-next-lora.yaml](../confi
 
 ## Requirements
 
-- transformers with `qwen4_exp` (>= 5.16), attention `sdpa` (the model sets `_supports_flash_attn = False`).
+- transformers >= 5.27, whose QSA indexer is vectorized and calls `k_layernorm` once per forward. Older versions
+  loop over every query token, which dominates the training step and deadlocks ZeRO-3 ranks with different
+  sequence lengths. Attention `sdpa` (the model sets `_supports_flash_attn = False`).
 - **`fla-core`** next to `flash-linear-attention`. Since fla 0.5 the kernels live in `fla-core`; without it,
   `import fla.ops` fails and transformers silently falls back to the pure-torch `chunk_gated_delta_rule`
   (fp32, far slower, and out of memory without gradient checkpointing). Install it with the same version
@@ -17,7 +19,6 @@ those changes and how to run [configs/SFT/qwen3.8-flash-next-lora.yaml](../confi
 
 | Argument (`DnotitiaArguments`) | What it does | Why |
 |---|---|---|
-| `qsa_indexer_fast: true` | [dna_factory/qsa_indexer_fast.py](../dna_factory/qsa_indexer_fast.py) vectorizes the QSA indexer across the whole batch whenever every query of a row sees a prefix of the same keys: causal masks with right or left padding, decoding and chunked prefill with a cache, static caches. Masks that give a row's queries different key sets (packing with per-document masks) use upstream's loop, except in training under ZeRO-3, where such a batch stops with an error | Upstream selects blocks in a Python loop over every query token (with a host-syncing `nonzero`): ~78% of a training step. Under ZeRO-3 that loop also deadlocks: it calls `k_layernorm` once per query, so ranks with different lengths issue different all-gathers; the fast path calls it once per forward. The mask is identical to upstream's on every query (up to top-k ties); see [testcase/test_qsa_indexer_fast.py](../testcase/test_qsa_indexer_fast.py) |
 | `ple_host_table: <dir>` | [dna_factory/ple_host_offload.py](../dna_factory/ple_host_offload.py) keeps the 95 GiB PLE n-gram embedding table in a host memmap shared by all processes and gathers rows on the CPU | As a parameter, ZeRO-3 gathers the whole table onto one GPU at load (OOM). The table is then frozen and left out of saved checkpoints, so `use_peft: true` is required (checked at startup) |
 
 Keep `gradient_checkpointing_kwargs.use_reentrant: false`. With reentrant checkpointing DeepSpeed does not release
@@ -61,10 +62,13 @@ the config uses `per_device_train_batch_size` 4. Keep the global batch at 128: `
 
 ## Representative throughput (transformers 5.16, LoRA r16, gradient checkpointing enabled)
 
+Measured with this repository's former `qsa_indexer_fast` patch, since replaced by the vectorized indexer in
+transformers 5.27; not re-measured on it.
+
 | Setup | Throughput |
 |---|---|
 | Stock model code (QSA loop, torch GDN fallback) | ~110 tok/s |
-| ZeRO-3, `fla-core` + `qsa_indexer_fast`, non-reentrant, micro-batch 1 x ga4 | 868 tok/s |
+| ZeRO-3, `fla-core` + vectorized QSA indexer, non-reentrant, micro-batch 1 x ga4 | 868 tok/s |
 | ZeRO-3, same, **micro-batch 4 x ga1** | **4,279 tok/s** |
 
 ## Known limitations

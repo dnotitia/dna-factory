@@ -72,4 +72,3 @@ debug_first_n_batches: 3
 
 # ---- Qwen3.8-Flash-Next training path (docs/qwen38-flash-next.md) ----
 ple_host_table: /dev/shm/ple-host  # 95 GiB PLE table in RAM; built from the checkpoint on first use
-qsa_indexer_fast: true            # vectorized QSA indexer (upstream's per-query loop dominates the step)

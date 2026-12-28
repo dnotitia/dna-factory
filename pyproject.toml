@@ -20,7 +20,7 @@ dependencies = [
     "ruff==0.17.8",
     "tilelang==0.1.12",
     "torch==2.14.0",
-    "transformers==5.25.1",
+    "transformers==5.27.1",
     "trl==1.20.0",
     "vllm==0.35.0",
     "wandb==0.32.0",
@@ -28,6 +28,13 @@ dependencies = [
 
 [tool.uv]
 package = false
+# trl accepts this transformers, but the newest vllm it allows caps it lower (<5.26.0); the override
+# lifts that cap deliberately. Any other cap an override lifts fails the tests. Keep in sync with the
+# core pins above (testcase/test_dependency_pins.py checks both, and lists the deliberate lifts in
+# INTENTIONALLY_LIFTED).
+override-dependencies = [
+    "transformers==5.27.1",
+]
 
 [tool.ruff]
 # Pin the target version rather than inferring it from requires-python.
